@@ -2,26 +2,27 @@ import spacy
 import re
 from pypdf import PdfReader
 import pandas as pd
+import streamlit as st
+
+# resumepath = input("Path to resume?(Leave blank for the sample resume)")
+# if resumepath == "":
+#    resumepath = "sampleresume.pdf"
 
 
-resumepath = input("Path to resume?(Leave blank for the sample resume)")
-if resumepath == "":
-    resumepath = "sampleresume.pdf"
-
-nlp = spacy.load("en_core_web_sm")
+@st.cache_resource
+def load_nlp():
+    return spacy.load("en_core_web_sm")
 
 
+@st.cache_data
 def loadSkills(csvpath):
     df = pd.read_csv(csvpath)
-    skillslist = df["Skill Name"].tolist()
-    lowerlist = [item.lower() for item in skillslist]
-    return lowerlist
+    return [s.lower() for s in df["Skill Name"].dropna().tolist()]
 
 
 def extractText(path):
     reader = PdfReader(path)
-    text = "\n".join(p.extract_text() for p in reader.pages)
-    return text
+    return "\n".join(p.extract_text() for p in reader.pages)
 
 
 def extractEmail(emailtext):
@@ -41,7 +42,7 @@ def extractPhone(phonetext):
 def extractName(nametext):
     doc = nlp(nametext)
     for entity in doc.ents:
-        if entity.label == "PERSON":
+        if entity.label_ == "PERSON":
             return entity.text
 
     # Fallback: take the first non-empty line
@@ -52,14 +53,24 @@ def extractName(nametext):
     return "No name found! (english)"
 
 
-def extractSkills(skillstext, skillslist):
-    text = skillstext.lower()
+def extractSkills(text, skills_list):
+    lowered = text.lower()
     found = []
-    for skill in skillslist:
-        pattern = r"(?<![\w+#])" + re.escape(skill) + r"(?![\w+#])"
-        if re.search(pattern, text):
-            found.append(skill)
-    return sorted(found)
+    for skill in skills_list:
+        if len(skill) <= 2 and skill.isalpha():
+            # Short word-like skills ("go", "r", "v") match case-sensitively
+            # so they don't fire on ordinary words like "go"
+            variants = {skill.upper(), skill.capitalize()}
+            pattern = (
+                r"(?<![\w+#])(" + "|".join(map(re.escape, variants)) + r")(?![\w+#])"
+            )
+            if re.search(pattern, text):
+                found.append(skill)
+        else:
+            pattern = r"(?<![\w+#])" + re.escape(skill) + r"(?![\w+#])"
+            if re.search(pattern, lowered):
+                found.append(skill)
+    return sorted(set(found))
 
 
 def extractDegrees(text):
@@ -105,17 +116,65 @@ def extractDegrees(text):
             results.append([line, uni])
     return results
 
+    # final_results = [
+    # extractName(resume),
+    # extractEmail(resume),
+    # extractPhone(resume),
+    # extractSkills(resume, loadSkills("technical_skills.csv")),
+    # extractDegrees(resume),
 
-resume = extractText(resumepath)
 
-final_results = [
-    extractName(resume),
-    extractEmail(resume),
-    extractPhone(resume),
-    extractSkills(resume, loadSkills("technical_skills.csv")),
-    extractDegrees(resume),
-]
+# ]
 
-final = pd.DataFrame(columns=["name", "email", "phone", "skills", "degree"])
-final.loc[len(final)] = final_results
-print(final)
+# final = pd.DataFrame(columns=["name", "email", "phone", "skills", "degree"])
+# final.loc[len(final)] = final_results
+# print(final)
+sampleresume = "sampleresume.pdf"
+st.title("Resume analyzer")
+st.caption("Upload a resume")
+
+with st.sidebar:
+    st.header("Inputs")
+    uploaded = st.file_uploader("Upload resume in pdf", type="pdf")
+    use_sample = st.checkbox("Use included sample resume? ", value=False)
+
+source = uploaded if uploaded else (sampleresume if use_sample else None)
+
+if source is None:
+    st.info("Upload a spdf resume or check the sample box to get started!")
+    st.stop()
+
+nlp = load_nlp()
+skills_list = loadSkills("technical_skills.csv")
+
+with st.spinner("Analyzing resume..."):
+    resume_text = extractText(source)
+    profile = {
+        "name": extractName(resume_text),
+        "email": extractEmail(resume_text),
+        "Phone": extractPhone(resume_text),
+        "degrees": extractDegrees(resume_text),
+        "skills": extractSkills(resume_text, skills_list),
+    }
+profile_tab, skills_tab, raw_tab = st.tabs(["Profile", "Skills", "Raw Text"])
+
+with profile_tab:
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Name: ", profile["name"])
+    col2.metric("Email: ", profile["email"])
+    col3.metric("Phone Number: ", profile["Phone"])
+    st.subheader("Education")
+    st.dataframe(
+        pd.DataFrame(profile["degrees"], columns=["Degree", "Institution"]),
+        use_container_width=True,
+        hide_index=True,
+    )
+with skills_tab:
+    st.metric("Skills detected", len(profile["skills"]))
+    if profile["skills"]:
+        st.markdown(" ".join(f"`{s}`" for s in profile["skills"]))
+    else:
+        st.write("No skills from your list were found.")
+
+with raw_tab:
+    st.text_area("Extracted text", resume_text, height=400)
