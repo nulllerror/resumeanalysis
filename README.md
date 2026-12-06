@@ -1,17 +1,16 @@
-# 󰈔 AI Resume analyser
+# Resume analyser
 
 An NLP driven tool designed to extract structured data from unstructured resumes
 
-## requirements
-
-```
-pip install -r requirements.txt
-```
-
 ## Usage
 
-```
+```bash
+# Install prerequisites
+pip instal -r requirements.txt 
+#Run the program
 python app.py 
 ```
 
-## known issues
+## Known issues
+
+Some names might not be recognized
